@@ -5,7 +5,12 @@ if(navigator.serviceWorker){
  .catch(()=>statusLine.textContent='Не удалось сохранить приложение для работы без сети')
 }else statusLine.textContent='Автономный режим недоступен'
 const enc=new TextEncoder(),dec=new TextDecoder()
-const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0))
+function bytes(s){
+ if(Uint8Array.fromBase64)return Uint8Array.fromBase64(s)
+ const raw=atob(s),out=new Uint8Array(raw.length)
+ for(let i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i)
+ return out
+}
 function base(buffer){
  const a=new Uint8Array(buffer)
  let s=''
@@ -17,7 +22,12 @@ async function derive(password,salt){
  return crypto.subtle.deriveKey({name:'PBKDF2',salt:bytes(salt),hash:'SHA-256',iterations:600000},source,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])
 }
 async function openBox(key,box,kind){
- return dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(box.iv),additionalData:enc.encode(kind)},key,bytes(box.data)))
+ const plain=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(box.iv),additionalData:enc.encode(kind)},key,bytes(box.data)))
+ if(kind==='plan'&&plain[0]===31&&plain[1]===139){
+  if(!window.DecompressionStream)throw new Error('unsupported')
+  return new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+ }
+ return dec.decode(plain)
 }
 async function seal(key,text,kind){
  const iv=crypto.getRandomValues(new Uint8Array(12))
@@ -37,9 +47,10 @@ document.querySelector('form').onsubmit=async e=>{
   input.value=''
   const prefix='m27:'+box.salt+':'
   const state=new Map()
-  let available=true,queue=Promise.resolve()
+  let available=true,queue=Promise.resolve(),pending=0
   const frame=document.createElement('iframe')
   frame.title='Мандаларт'
+  const saved=text=>{const el=frame.contentDocument?.getElementById('saved');if(el)el.textContent=text}
   const fail=()=>{available=false;frame.contentWindow?.warn?.()}
   error='Не удалось открыть сохранённые отметки. Они оставлены без изменений.'
   let raw
@@ -51,17 +62,30 @@ document.querySelector('form').onsubmit=async e=>{
     if(!available)throw Error()
     if(state.get(k)===v)return
     state.set(k,v)
+    pending++
+    saved('Сохраняю…')
     queue=queue.then(async()=>{
+     if(!available||state.get(k)!==v)return
+     if(k==='mandalart-2027-stage2'&&localStorage.getItem(prefix+k)!==raw)throw Error('conflict')
      const blob=await seal(key,v,'state')
-     localStorage.setItem(prefix+k,JSON.stringify(blob))
-    }).catch(fail)
+     if(state.get(k)!==v)return
+     const next=JSON.stringify(blob)
+     if(k==='mandalart-2027-stage2'&&localStorage.getItem(prefix+k)!==raw)throw Error('conflict')
+     localStorage.setItem(prefix+k,next)
+     if(k==='mandalart-2027-stage2')raw=next
+    }).catch(fail).finally(()=>{
+     if(!--pending&&available)saved('Отметки сохранены на устройстве')
+    })
    },
    async pack(data){return {format:'m27-v1',...await seal(key,JSON.stringify(data),'backup')}},
    async unpack(d){return d?.format==='m27-v1'?JSON.parse(await openBox(key,d,'backup')):d},
-   async lock(){await queue;location.reload()}
+   async lock(){
+    while(pending)await queue
+    if(available||confirm('Изменения могут потеряться. Закрыть без сохранения?'))location.reload()
+   }
   }
   document.querySelector('main').remove()
   frame.srcdoc=html
   document.body.append(frame)
- }catch{message.textContent=error;btn.disabled=false}
+ }catch(e){message.textContent=e.message==='unsupported'?'Для открытия плана обнови браузер.':error;btn.disabled=false}
 }
