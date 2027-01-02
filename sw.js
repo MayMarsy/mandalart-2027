@@ -1,4 +1,4 @@
-const cacheName='mandalart-e8008b0f-7566-4dbc-a89f-dc3e3788ff38',assets=["index.html","app.webmanifest","lock.js","plan.json","icon-180.png","icon-192.png","icon-512.png"]
+const cacheName='mandalart-af9522a9-b5ef-4ef3-9b01-58f2f656c83a',assets=["index.html","app.webmanifest","lock.js","plan.json","icon-180.png","icon-192.png","icon-512.png"]
 self.oninstall=e=>e.waitUntil(caches.open(cacheName).then(c=>c.addAll(assets.map(name=>new Request(new URL(name,self.registration.scope),{cache:'reload'})))).then(()=>self.skipWaiting()))
 self.onactivate=e=>e.waitUntil((async()=>{
  for(const name of await caches.keys())if(name.startsWith('mandalart-')&&name!==cacheName)await caches.delete(name)
