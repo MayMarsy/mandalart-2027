@@ -1,9 +1,25 @@
 const statusLine=document.querySelector('small')
+let openedIV
+async function checkVersion(){
+ if(!openedIV||!navigator.onLine||document.hidden)return
+ try{
+  const box=await (await fetch('./plan.json',{cache:'no-store'})).json()
+  if(!box.iv||box.iv===openedIV||document.getElementById('newVersion'))return
+  const b=document.createElement('button')
+  b.id='newVersion';b.textContent='Доступно обновление · Сохранить и перезайти'
+  b.style.cssText='position:fixed;bottom:8px;left:5%;width:90%;max-width:440px;box-shadow:0 4px 20px #49273a44'
+  b.onclick=()=>window.vault.lock()
+  document.body.append(b)
+ }catch{}
+}
 if(navigator.serviceWorker){
- navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready)
+ navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(()=>navigator.serviceWorker.ready)
  .then(()=>statusLine.textContent='Готово к работе без сети')
  .catch(()=>statusLine.textContent='Не удалось сохранить приложение для работы без сети')
+ navigator.serviceWorker.addEventListener('controllerchange',checkVersion)
 }else statusLine.textContent='Автономный режим недоступен'
+document.addEventListener('visibilitychange',checkVersion)
+window.addEventListener('online',checkVersion)
 const enc=new TextEncoder(),dec=new TextDecoder()
 function bytes(s){
  if(Uint8Array.fromBase64)return Uint8Array.fromBase64(s)
@@ -40,7 +56,7 @@ document.querySelector('form').onsubmit=async e=>{
  btn.disabled=true;message.textContent='Открываю…'
  let error='Не удалось загрузить план. Проверь подключение.'
  try{
-  const box=await (await fetch('./plan.json')).json()
+  const box=typeof bundledPlan!=='undefined'?bundledPlan:await (await fetch('./plan.json',{cache:'no-store'})).json()
   error='Проверь пароль. Если он верный, обнови страницу.'
   const key=await derive(input.value.trim(),box.salt)
   const html=await openBox(key,box,'plan')
@@ -87,5 +103,7 @@ document.querySelector('form').onsubmit=async e=>{
   document.querySelector('main').remove()
   frame.srcdoc=html
   document.body.append(frame)
+  openedIV=box.iv
+  setInterval(checkVersion,15*60*1000)
  }catch(e){message.textContent=e.message==='unsupported'?'Для открытия плана обнови браузер.':error;btn.disabled=false}
 }
